@@ -421,6 +421,7 @@ const ModelSelector: React.FC<ModelSelectorProps> = ({ onError }) => {
             onModelSelect={handleModelSelect}
             onModelDownload={handleModelDownload}
             onModelDelete={handleModelDelete}
+            onModelsChanged={loadModels}
             onError={onError}
           />
         )}

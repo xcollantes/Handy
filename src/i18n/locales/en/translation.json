@@ -74,7 +74,27 @@
     "modelError": "Model Error",
     "modelUnloaded": "Model Unloaded",
     "noModelDownloadRequired": "No Model - Download Required",
-    "deleteModel": "Delete {{modelName}}"
+    "deleteModel": "Delete {{modelName}}",
+    "customModels": "Custom Models",
+    "addCustomModel": "Add Custom Model",
+    "customModelName": "Model Name",
+    "customModelNamePlaceholder": "My Custom Model",
+    "customModelPath": "Model Path",
+    "customModelPathPlaceholder": "/path/to/model.bin or /path/to/model-dir",
+    "customModelEngineType": "Engine Type",
+    "customModelEngineWhisper": "Whisper",
+    "customModelEngineParakeet": "Parakeet",
+    "browseFiles": "Browse",
+    "addModel": "Add Model",
+    "cancel": "Cancel",
+    "customModelAdded": "Custom model added successfully",
+    "customModelRemoved": "Custom model removed",
+    "removeCustomModel": "Remove custom model",
+    "customModelError": "Failed to add custom model: {{error}}",
+    "customModelPathError": "Model path does not exist",
+    "customModelNameRequired": "Model name is required",
+    "customModelPathRequired": "Model path is required",
+    "custom": "Custom"
   },
   "settings": {
     "general": {

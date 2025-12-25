@@ -93,6 +93,14 @@ pub struct LLMPrompt {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Type)]
+pub struct CustomModel {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub engine_type: String, // "whisper" or "parakeet"
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Type)]
 pub struct PostProcessProvider {
     pub id: String,
     pub label: String,
@@ -293,6 +301,8 @@ pub struct AppSettings {
     pub append_trailing_space: bool,
     #[serde(default = "default_app_language")]
     pub app_language: String,
+    #[serde(default)]
+    pub custom_models: Vec<CustomModel>,
 }
 
 fn default_model() -> String {
@@ -563,6 +573,7 @@ pub fn get_default_settings() -> AppSettings {
         mute_while_recording: false,
         append_trailing_space: false,
         app_language: default_app_language(),
+        custom_models: Vec::new(),
     }
 }
 

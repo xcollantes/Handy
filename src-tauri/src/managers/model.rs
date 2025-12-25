@@ -1,4 +1,4 @@
-use crate::settings::{get_settings, write_settings};
+use crate::settings::{get_settings, write_settings, CustomModel};
 use anyhow::Result;
 use flate2::read::GzDecoder;
 use futures_util::StreamExt;
@@ -35,6 +35,8 @@ pub struct ModelInfo {
     pub engine_type: EngineType,
     pub accuracy_score: f32, // 0.0 to 1.0, higher is more accurate
     pub speed_score: f32,    // 0.0 to 1.0, higher is faster
+    pub is_custom: bool,     // True if this is a user-provided custom model
+    pub custom_path: Option<String>, // Full path to custom model file/directory
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -83,6 +85,8 @@ impl ModelManager {
                 engine_type: EngineType::Whisper,
                 accuracy_score: 0.60,
                 speed_score: 0.85,
+                is_custom: false,
+                custom_path: None,
             },
         );
 
@@ -103,6 +107,8 @@ impl ModelManager {
                 engine_type: EngineType::Whisper,
                 accuracy_score: 0.75,
                 speed_score: 0.60,
+                is_custom: false,
+                custom_path: None,
             },
         );
 
@@ -122,6 +128,8 @@ impl ModelManager {
                 engine_type: EngineType::Whisper,
                 accuracy_score: 0.80,
                 speed_score: 0.40,
+                is_custom: false,
+                custom_path: None,
             },
         );
 
@@ -141,6 +149,8 @@ impl ModelManager {
                 engine_type: EngineType::Whisper,
                 accuracy_score: 0.85,
                 speed_score: 0.30,
+                is_custom: false,
+                custom_path: None,
             },
         );
 
@@ -161,6 +171,8 @@ impl ModelManager {
                 engine_type: EngineType::Parakeet,
                 accuracy_score: 0.85,
                 speed_score: 0.85,
+                is_custom: false,
+                custom_path: None,
             },
         );
 
@@ -180,6 +192,8 @@ impl ModelManager {
                 engine_type: EngineType::Parakeet,
                 accuracy_score: 0.80,
                 speed_score: 0.85,
+                is_custom: false,
+                custom_path: None,
             },
         );
 
@@ -191,6 +205,9 @@ impl ModelManager {
 
         // Migrate any bundled models to user directory
         manager.migrate_bundled_models()?;
+
+        // Load custom models from settings
+        manager.load_custom_models_from_settings()?;
 
         // Check which models are already downloaded
         manager.update_download_status()?;
@@ -663,6 +680,21 @@ impl ModelManager {
             ));
         }
 
+        // Handle custom models with custom_path
+        if model_info.is_custom {
+            if let Some(ref custom_path) = model_info.custom_path {
+                let path = PathBuf::from(custom_path);
+                if path.exists() {
+                    return Ok(path);
+                } else {
+                    return Err(anyhow::anyhow!(
+                        "Custom model path not found: {}",
+                        custom_path
+                    ));
+                }
+            }
+        }
+
         let model_path = self.models_dir.join(&model_info.filename);
         let partial_path = self
             .models_dir
@@ -718,6 +750,201 @@ impl ModelManager {
         self.update_download_status()?;
 
         info!("Download cancelled for: {}", model_id);
+        Ok(())
+    }
+
+    /// Load custom models from settings into available_models.
+    fn load_custom_models_from_settings(&self) -> Result<()> {
+        let settings = get_settings(&self.app_handle);
+
+        for custom_model in &settings.custom_models {
+            let engine_type = match custom_model.engine_type.to_lowercase().as_str() {
+                "parakeet" => EngineType::Parakeet,
+                _ => EngineType::Whisper,
+            };
+
+            let path = PathBuf::from(&custom_model.path);
+            let is_directory = path.is_dir();
+            let file_exists = path.exists();
+
+            // Get file size if exists
+            let size_mb = if file_exists {
+                if is_directory {
+                    // For directories, sum up all files
+                    fs::read_dir(&path)
+                        .map(|entries| {
+                            entries
+                                .filter_map(|e| e.ok())
+                                .filter_map(|e| e.metadata().ok())
+                                .map(|m| m.len())
+                                .sum::<u64>()
+                                / (1024 * 1024)
+                        })
+                        .unwrap_or(0)
+                } else {
+                    path.metadata().map(|m| m.len() / (1024 * 1024)).unwrap_or(0)
+                }
+            } else {
+                0
+            };
+
+            let model_info = ModelInfo {
+                id: custom_model.id.clone(),
+                name: custom_model.name.clone(),
+                description: format!("Custom model: {}", custom_model.path),
+                filename: path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default(),
+                url: None,
+                size_mb,
+                is_downloaded: file_exists,
+                is_downloading: false,
+                partial_size: 0,
+                is_directory,
+                engine_type,
+                accuracy_score: 0.5, // Default for custom models
+                speed_score: 0.5,    // Default for custom models
+                is_custom: true,
+                custom_path: Some(custom_model.path.clone()),
+            };
+
+            let mut models = self.available_models.lock().unwrap();
+            models.insert(custom_model.id.clone(), model_info);
+            info!(
+                "Loaded custom model '{}' from path: {}",
+                custom_model.name, custom_model.path
+            );
+        }
+
+        Ok(())
+    }
+
+    /// Add a custom model from a local file path.
+    pub fn add_custom_model(
+        &self,
+        name: String,
+        path: String,
+        engine_type_str: String,
+    ) -> Result<ModelInfo> {
+        let path_buf = PathBuf::from(&path);
+
+        // Validate path exists
+        if !path_buf.exists() {
+            return Err(anyhow::anyhow!("Model path does not exist: {}", path));
+        }
+
+        // Generate a unique ID for the custom model
+        let id = format!(
+            "custom-{}",
+            uuid::Uuid::new_v4().to_string().split('-').next().unwrap()
+        );
+
+        let engine_type = match engine_type_str.to_lowercase().as_str() {
+            "parakeet" => EngineType::Parakeet,
+            _ => EngineType::Whisper,
+        };
+
+        let is_directory = path_buf.is_dir();
+
+        // Get file size
+        let size_mb = if is_directory {
+            fs::read_dir(&path_buf)
+                .map(|entries| {
+                    entries
+                        .filter_map(|e| e.ok())
+                        .filter_map(|e| e.metadata().ok())
+                        .map(|m| m.len())
+                        .sum::<u64>()
+                        / (1024 * 1024)
+                })
+                .unwrap_or(0)
+        } else {
+            path_buf
+                .metadata()
+                .map(|m| m.len() / (1024 * 1024))
+                .unwrap_or(0)
+        };
+
+        let model_info = ModelInfo {
+            id: id.clone(),
+            name: name.clone(),
+            description: format!("Custom model: {}", path),
+            filename: path_buf
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default(),
+            url: None,
+            size_mb,
+            is_downloaded: true, // Custom models are already "downloaded" (exist locally)
+            is_downloading: false,
+            partial_size: 0,
+            is_directory,
+            engine_type: engine_type.clone(),
+            accuracy_score: 0.5,
+            speed_score: 0.5,
+            is_custom: true,
+            custom_path: Some(path.clone()),
+        };
+
+        // Add to available models
+        {
+            let mut models = self.available_models.lock().unwrap();
+            models.insert(id.clone(), model_info.clone());
+        }
+
+        // Save to settings
+        let mut settings = get_settings(&self.app_handle);
+        settings.custom_models.push(CustomModel {
+            id: id.clone(),
+            name,
+            path,
+            engine_type: engine_type_str,
+        });
+        write_settings(&self.app_handle, settings);
+
+        info!("Added custom model: {}", id);
+
+        Ok(model_info)
+    }
+
+    /// Remove a custom model.
+    pub fn remove_custom_model(&self, model_id: &str) -> Result<()> {
+        // Check if model is custom
+        let model_info = {
+            let models = self.available_models.lock().unwrap();
+            models.get(model_id).cloned()
+        };
+
+        let model_info =
+            model_info.ok_or_else(|| anyhow::anyhow!("Model not found: {}", model_id))?;
+
+        if !model_info.is_custom {
+            return Err(anyhow::anyhow!(
+                "Cannot remove non-custom model: {}",
+                model_id
+            ));
+        }
+
+        // Remove from available models
+        {
+            let mut models = self.available_models.lock().unwrap();
+            models.remove(model_id);
+        }
+
+        // Remove from settings
+        let mut settings = get_settings(&self.app_handle);
+        settings.custom_models.retain(|m| m.id != model_id);
+
+        // If this was the selected model, clear the selection
+        if settings.selected_model == model_id {
+            settings.selected_model = String::new();
+        }
+
+        write_settings(&self.app_handle, settings);
+
+        info!("Removed custom model: {}", model_id);
+
         Ok(())
     }
 }

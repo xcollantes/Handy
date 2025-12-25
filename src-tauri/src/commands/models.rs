@@ -135,3 +135,27 @@ pub async fn get_recommended_first_model() -> Result<String, String> {
     // Recommend Parakeet V3 model for first-time users - fastest and most accurate
     Ok("parakeet-tdt-0.6b-v3".to_string())
 }
+
+#[tauri::command]
+#[specta::specta]
+pub async fn add_custom_model(
+    model_manager: State<'_, Arc<ModelManager>>,
+    name: String,
+    path: String,
+    engine_type: String,
+) -> Result<ModelInfo, String> {
+    model_manager
+        .add_custom_model(name, path, engine_type)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_custom_model(
+    model_manager: State<'_, Arc<ModelManager>>,
+    model_id: String,
+) -> Result<(), String> {
+    model_manager
+        .remove_custom_model(&model_id)
+        .map_err(|e| e.to_string())
+}
